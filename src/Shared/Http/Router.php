@@ -71,7 +71,7 @@ class Router {
     private function matchPath($pattern, $path) {
         // Chuyển /api/v1/guests/:id thành regex
         $pattern = preg_replace('/:(\w+)/', '(?P<$1>[^/]+)', $pattern);
-        $pattern = '#^' . $pattern . '$#';
+        $pattern = '#^' . $pattern . '/?$#';
 
         if (preg_match($pattern, $path, $matches)) {
             return $matches;
@@ -118,13 +118,23 @@ class Router {
     }
 
     private function checkMiddleware($middleware) {
+        $authMiddleware = new \Shared\Middleware\AuthMiddleware();
+        
         switch ($middleware) {
             case 'auth':
-                $authMiddleware = new \Shared\Middleware\AuthMiddleware();
                 return $authMiddleware->handle();
             case 'admin':
-                $authMiddleware = new \Shared\Middleware\AuthMiddleware();
+                // Check auth first, then check admin role
+                if (!$authMiddleware->handle()) {
+                    return false;
+                }
                 return $authMiddleware->checkRole('admin');
+            case 'guest':
+                // Check auth first, then check guest or admin role
+                if (!$authMiddleware->handle()) {
+                    return false;
+                }
+                return $authMiddleware->checkRole('guest');
             default:
                 return true; // No middleware or unknown middleware
         }
