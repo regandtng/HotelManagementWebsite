@@ -24,9 +24,7 @@ class BaseApiController {
         return new $modelClass();
     }
 
-    /**
-     * Validate dữ liệu
-     */
+    
     protected function validate($data, $rules) {
         $errors = [];
         
@@ -82,9 +80,12 @@ class BaseApiController {
         return $this->request->param('id');
     }
 
+
+/**------------------------------------------------------------------------------------------------------------*/
     /**
      * Lấy page từ query
      */
+
     protected function getPage() {
         return max(1, intval($this->request->query('page', 1)));
     }
@@ -102,7 +103,7 @@ class BaseApiController {
     protected function getSearch() {
         return trim($this->request->query('search', ''));
     }
-
+/**------------------------------------------------------------------------------------------------------------*/
     /**
      * Log error
      */

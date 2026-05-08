@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Hotel Management API",
-    "description": "RESTful API for Hotel Management System",
+    "description": "RESTful API for Hotel Management System with Role-Based Access Control\n\n🔐 AUTHENTICATION:\n- Login with username/password to get JWT token\n- Use Bearer token in Authorization header\n\n👥 ROLES & PERMISSIONS:\n- ADMIN: Full access to all endpoints\n- GUEST: Bookings and Service Orders only\n- STAFF: Limited access (same as guest)\n\n📋 ENDPOINTS:\n- Authentication: Login, logout, get current user\n- Guests: Admin only\n- Bookings: Guest + Admin\n- Rooms/Room Types/Services: View (all), Manage (admin only)\n- Service Orders: Guest + Admin (new feature)\n- Employees/Departments/Payments/Discounts/Accounts: Admin only",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -40,14 +40,14 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"password123\"\n}"
+              "raw": "{\n  \"username\": \"<username_or_phone>\",\n  \"password\": \"<password>\"\n}"
             },
             "url": {
               "raw": "{{base_url}}/api/v1/auth/login",
               "host": ["{{base_url}}"],
               "path": ["api", "v1", "auth", "login"]
             },
-            "description": "Login to get JWT token. Use returned token in Authorization header for other requests."
+            "description": "Login to get JWT token. Use the same endpoint for admin, staff, and guest. For guest, username is phone number."
           },
           "event": [
             {
@@ -99,7 +99,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{base_url}}/api/v1/guests?page=1&per_page=10&search=john",
+              "raw": "{{base_url}}/api/v1/guests",
               "host": ["{{base_url}}"],
               "path": ["api", "v1", "guests"],
               "query": [
@@ -196,7 +196,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{base_url}}/api/v1/bookings?page=1&per_page=10",
+              "raw": "{{base_url}}/api/v1/bookings",
               "host": ["{{base_url}}"],
               "path": ["api", "v1", "bookings"],
               "query": [
@@ -289,7 +289,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{base_url}}/api/v1/rooms?page=1&per_page=10",
+              "raw": "{{base_url}}/api/v1/rooms",
               "host": ["{{base_url}}"],
               "path": ["api", "v1", "rooms"]
             }
@@ -372,7 +372,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{base_url}}/api/v1/services?page=1&per_page=10",
+              "raw": "{{base_url}}/api/v1/services",
               "host": ["{{base_url}}"],
               "path": ["api", "v1", "services"]
             }
@@ -455,7 +455,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{base_url}}/api/v1/employees?page=1&per_page=10",
+              "raw": "{{base_url}}/api/v1/employees",
               "host": ["{{base_url}}"],
               "path": ["api", "v1", "employees"]
             }
@@ -525,6 +525,119 @@
               "host": ["{{base_url}}"],
               "path": ["api", "v1", "employees", "1"]
             }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Service Orders",
+      "item": [
+        {
+          "name": "Get Service Orders by Booking",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/service-orders?booking_id=1",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "service-orders"],
+              "query": [
+                {
+                  "key": "booking_id",
+                  "value": "BD001"
+                }
+              ]
+            },
+            "description": "Get all service orders for a specific booking. Guest/Admin only."
+          }
+        },
+        {
+          "name": "Create Service Order",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"booking_id\": \"01\",\n  \"service_id\": \"DV01\",\n  \"quantity\": 2\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/service-orders",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "service-orders"]
+            },
+            "description": "Add a service to a booking. Guest/Admin only. booking_id is required to link service order with customer booking."
+          }
+        },
+        {
+          "name": "Get Service Order by ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/service-orders/SD202405081423456789",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "service-orders", "SD202405081423456789"]
+            },
+            "description": "Get a specific service order. Guest/Admin only."
+          }
+        },
+        {
+          "name": "Update Service Order Quantity",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"quantity\": 3\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/service-orders/SD202405081423456789",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "service-orders", "SD202405081423456789"]
+            },
+            "description": "Update service order quantity. Guest/Admin only."
+          }
+        },
+        {
+          "name": "Delete Service Order",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/service-orders/SD202405081423456789",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "service-orders", "SD202405081423456789"]
+            },
+            "description": "Remove service from booking. Guest/Admin only."
+          }
+        },
+        {
+          "name": "Get Total Service Cost",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/service-orders/total-cost?booking_id=1",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "service-orders", "total-cost"],
+              "query": [
+                {
+                  "key": "booking_id",
+                  "value": "BD001"
+                }
+              ]
+            },
+            "description": "Get total cost of all services for a booking. Guest/Admin only."
           }
         }
       ]
