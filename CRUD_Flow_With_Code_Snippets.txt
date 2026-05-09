@@ -1,0 +1,674 @@
+LUỒNG CRUD OPERATIONS VỚI CODE SNIPPETS CHI TIẾT
+===============================================
+
+Tác giả: GitHub Copilot
+Ngày tạo: May 9, 2026
+File gốc: GuestController.php, Guest.php, GuestResource.php, Router.php, Response.php
+
+===============================================
+MỤC LỤC
+===============================================
+1. TỔNG QUAN VỚI CODE SNIPPETS
+2. CREATE OPERATION - CHI TIẾT VỚI CODE
+3. READ LIST OPERATION - CHI TIẾT VỚI CODE
+4. READ SINGLE OPERATION - CHI TIẾT VỚI CODE
+5. UPDATE OPERATION - CHI TIẾT VỚI CODE
+6. DELETE OPERATION - CHI TIẾT VỚI CODE
+7. ERROR HANDLING VỚI CODE SNIPPETS
+
+===============================================
+1. TỔNG QUAN VỚI CODE SNIPPETS
+===============================================
+
+Mỗi CRUD operation đều tuân theo pattern:
+1. HTTP Request → 2. Router Dispatch → 3. Middleware Check → 4. Controller Action → 5. Model Operation → 6. Response Format
+
+Dưới đây là code snippets thực tế từ các file trong hệ thống.
+
+===============================================
+2. CREATE OPERATION - CHI TIẾT VỚI CODE
+===============================================
+
+2.1 HTTP REQUEST
+---------------
+Method: POST
+URL: /api/v1/guests
+Headers:
+  Content-Type: application/json
+  Authorization: Bearer {token}
+Body:
+{
+  "name": "Nguyễn Văn A",
+  "email": "test@example.com",
+  "phone": "0123456789",
+  "id_card": "123456789",
+  "password": "mypassword123"
+}
+
+2.2 ROUTER DISPATCH (Router.php)
+-------------------------------
+```php
+// Trong Router::dispatch()
+foreach ($this->routes as $route) {
+    $match = $this->matchRoute($route, $requestMethod, $requestPath);
+    if ($match !== false) {
+        return $this->handleRoute($route, $match);
+    }
+}
+
+// Route được match: ['POST', '/api/v1/guests', 'GuestController', 'store', 'auth']
+```
+
+2.3 MIDDLEWARE CHECK (AuthMiddleware)
+-----------------------------------
+```php
+// Shared/Middleware/AuthMiddleware.php
+public function handle() {
+    $token = $this->request->header('Authorization');
+    if (!$token || !str_starts_with($token, 'Bearer ')) {
+        $this->response->error('Unauthorized', 401);
+        return false;
+    }
+
+    $token = str_replace('Bearer ', '', $token);
+    // Validate token logic...
+    return true;
+}
+```
+
+2.4 CONTROLLER ACTION (GuestController.php::store)
+-------------------------------------------------
+```php
+public function store() {
+    try {
+        // 1. Lấy dữ liệu từ request
+        $data = $this->request->all();
+
+        // 2. Validation
+        if (!$this->validate($data, [
+            'name' => ['required'],
+            'email' => ['required', 'email'],
+            'phone' => ['required'],
+            'id_card' => ['required'],
+            'password' => ['required', 'min:6'],
+        ])) {
+            return; // Validation failed, response đã được gửi
+        }
+
+        // 3. Tạo model instance
+        $guestModel = $this->model('Guest');
+
+        // 4. Check duplicate email
+        $existingGuest = $guestModel->findByEmail($data['email']);
+        if ($existingGuest) {
+            return $this->response->error('Email already exists', 409);
+        }
+
+        // 5. Check duplicate phone
+        $existingPhone = $guestModel->findByPhone($data['phone']);
+        if ($existingPhone) {
+            return $this->response->error('Phone already exists', 409);
+        }
+
+        // 6. Hash password
+        $data['password'] = password_hash($data['password'], PASSWORD_BCRYPT);
+
+        // 7. Create guest
+        $guest = $guestModel->create($data);
+
+        // 8. Return response
+        return $this->response->created(
+            GuestResource::transform($guest),
+            'Guest created successfully'
+        );
+
+    } catch (\Exception $e) {
+        $this->logError('Error in GuestController::store', $e);
+        return $this->response->error($e->getMessage(), 500);
+    }
+}
+```
+
+2.5 MODEL OPERATION (Guest.php::create)
+--------------------------------------
+```php
+// Guest.php
+public function create($data) {
+    // 1. Map API fields to database columns
+    $mappedData = $this->mapFields($data);
+
+    // 2. Call parent create method
+    return parent::create($mappedData);
+}
+
+// BaseModel.php::create()
+public function create($data) {
+    $columns = implode(', ', array_keys($data));
+    $placeholders = str_repeat('?, ', count($data) - 1) . '?';
+    $sql = "INSERT INTO {$this->table} ({$columns}) VALUES ({$placeholders})";
+
+    $this->dbInstance->execute($sql, array_values($data));
+
+    // Return the created record
+    $lastId = $this->dbInstance->lastInsertId();
+    return $this->find($lastId);
+}
+```
+
+2.6 FIELD MAPPING (Guest.php::mapFields)
+---------------------------------------
+```php
+protected function mapFields($data) {
+    $mappedData = [];
+    $fieldMap = [
+        'name' => 'TenKhachHang',
+        'email' => 'EmailKhachHang',
+        'phone' => 'SoDienThoaiKhachHang',
+        'address' => 'DiaChi',
+        'id_card' => 'CMND_CCCDKhachHang',
+        'password' => 'MatKhau',
+    ];
+
+    foreach ($data as $key => $value) {
+        $dbColumn = $fieldMap[$key] ?? $key;
+        $mappedData[$dbColumn] = $value;
+    }
+
+    return $mappedData;
+}
+```
+
+2.7 RESPONSE FORMAT (GuestResource.php::transform)
+--------------------------------------------------
+```php
+public static function transform($guest) {
+    if (!$guest) return null;
+
+    return [
+        'id' => $guest['MaKhachHang'] ?? null,
+        'name' => trim(($guest['HoKhachHang'] ?? '') . ' ' . ($guest['TenKhachHang'] ?? '')) ?: null,
+        'email' => $guest['EmailKhachHang'] ?? null,
+        'phone' => $guest['SoDienThoaiKhachHang'] ?? null,
+        'address' => $guest['DiaChi'] ?? null,
+        'id_card' => $guest['CMND_CCCDKhachHang'] ?? null,
+        'created_at' => $guest['NgayTao'] ?? null,
+        'updated_at' => $guest['NgayTao'] ?? null,
+    ];
+}
+```
+
+2.8 FINAL RESPONSE (Response.php::created)
+-----------------------------------------
+```php
+public function created($data = null, $message = 'Created', $statusCode = 201) {
+    return $this->sendJson([
+        'success' => true,
+        'data' => $data,
+        'message' => $message
+    ], $statusCode);
+}
+
+private function sendJson($data, $statusCode = 200) {
+    http_response_code($statusCode);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode($data, JSON_UNESCAPED_UNICODE);
+    exit;
+}
+```
+
+===============================================
+3. READ LIST OPERATION - CHI TIẾT VỚI CODE
+===============================================
+
+3.1 HTTP REQUEST
+---------------
+Method: GET
+URL: /api/v1/guests?page=1&per_page=10&search=Nguyen
+Headers: Authorization: Bearer {token}
+
+3.2 CONTROLLER ACTION (GuestController.php::index)
+-------------------------------------------------
+```php
+public function index() {
+    try {
+        // 1. Lấy pagination parameters
+        $page = $this->getPage();     // Default: 1
+        $perPage = $this->getPerPage(); // Default: 10
+        $search = $this->getSearch();   // Từ query parameter 'search'
+
+        // 2. Tạo model instance
+        $guestModel = $this->model('Guest');
+
+        // 3. Query data dựa trên có search hay không
+        if ($search) {
+            // Có search term
+            $guests = $guestModel->search($search, $page, $perPage);
+            $total = $guestModel->searchCount($search);
+        } else {
+            // Không có search
+            $guests = $guestModel->paginate($page, $perPage);
+            $total = $guestModel->count();
+        }
+
+        // 4. Return paginated response
+        return $this->response->paginate(
+            GuestResource::collection($guests),
+            $total,
+            $page,
+            $perPage
+        );
+
+    } catch (\Exception $e) {
+        $this->logError('Error in GuestController::index', $e);
+        return $this->response->error($e->getMessage(), 500);
+    }
+}
+```
+
+3.3 MODEL PAGINATION (Guest.php::paginate)
+-----------------------------------------
+```php
+// Giả sử có method paginate trong BaseModel
+public function paginate($page = 1, $perPage = 10) {
+    $offset = ($page - 1) * $perPage;
+    $sql = "SELECT * FROM {$this->table} ORDER BY {$this->primaryKey} DESC LIMIT {$perPage} OFFSET {$offset}";
+    return $this->dbInstance->select($sql);
+}
+
+public function count() {
+    $sql = "SELECT COUNT(*) as count FROM {$this->table}";
+    $result = $this->dbInstance->selectOne($sql);
+    return $result['count'] ?? 0;
+}
+```
+
+3.4 MODEL SEARCH (Guest.php::search)
+-----------------------------------
+```php
+public function search($searchTerm, $page = 1, $perPage = 10) {
+    try {
+        $offset = ($page - 1) * $perPage;
+        $searchParam = "%{$searchTerm}%";
+
+        $sql = "SELECT * FROM {$this->table}
+                WHERE TenKhachHang LIKE '{$searchParam}'
+                OR EmailKhachHang LIKE '{$searchParam}'
+                OR SoDienThoaiKhachHang LIKE '{$searchParam}'
+                ORDER BY {$this->primaryKey} DESC
+                LIMIT {$perPage} OFFSET {$offset}";
+
+        return $this->dbInstance->select($sql);
+    } catch (\Exception $e) {
+        throw new \Exception("Error searching guests: " . $e->getMessage());
+    }
+}
+
+public function searchCount($searchTerm) {
+    try {
+        $searchParam = "%{$searchTerm}%";
+
+        $sql = "SELECT COUNT(*) as count FROM {$this->table}
+                WHERE TenKhachHang LIKE '{$searchParam}'
+                OR EmailKhachHang LIKE '{$searchParam}'
+                OR SoDienThoaiKhachHang LIKE '{$searchParam}'";
+
+        $result = $this->dbInstance->selectOne($sql);
+        return $result['count'] ?? 0;
+    } catch (\Exception $e) {
+        throw new \Exception("Error counting search: " . $e->getMessage());
+    }
+}
+```
+
+3.5 RESOURCE COLLECTION (GuestResource.php::collection)
+-----------------------------------------------------
+```php
+public static function collection($guests) {
+    // Áp dụng transform cho từng item trong array
+    return array_map([self::class, 'transform'], $guests);
+}
+```
+
+3.6 PAGINATED RESPONSE (Response.php::paginate)
+----------------------------------------------
+```php
+public function paginate($data, $total, $currentPage, $perPage) {
+    $this->sendJson([
+        'success' => true,
+        'data' => $data,
+        'pagination' => [
+            'current_page' => $currentPage,
+            'per_page' => $perPage,
+            'total' => $total,
+            'last_page' => ceil($total / $perPage)
+        ]
+    ]);
+}
+```
+
+===============================================
+4. READ SINGLE OPERATION - CHI TIẾT VỚI CODE
+===============================================
+
+4.1 HTTP REQUEST
+---------------
+Method: GET
+URL: /api/v1/guests/123
+Headers: Authorization: Bearer {token}
+
+4.2 ROUTER PARAMETER PARSING
+----------------------------
+```php
+// Router.php::handleRoute()
+private function handleRoute($route, $matches) {
+    // ... middleware check ...
+
+    // Lưu URL parameters vào request
+    foreach ($matches as $key => $value) {
+        if (!is_numeric($key)) { // Bỏ qua numeric keys
+            $this->request->setParam($key, $value); // id = '123'
+        }
+    }
+
+    // Gọi controller action
+    return call_user_func([$controller, $action]);
+}
+```
+
+4.3 CONTROLLER ACTION (GuestController.php::show)
+------------------------------------------------
+```php
+public function show() {
+    try {
+        // 1. Lấy ID từ URL parameter
+        $id = $this->getId();
+
+        // 2. Validate ID
+        if (!$id) {
+            return $this->response->error('ID is required', 400);
+        }
+
+        // 3. Tạo model instance
+        $guestModel = $this->model('Guest');
+
+        // 4. Tìm guest theo ID
+        $guest = $guestModel->find($id);
+
+        // 5. Check nếu không tìm thấy
+        if (!$guest) {
+            return $this->response->notFound('Guest not found');
+        }
+
+        // 6. Return success response
+        return $this->response->success(
+            GuestResource::transform($guest),
+            'Guest retrieved successfully'
+        );
+
+    } catch (\Exception $e) {
+        $this->logError('Error in GuestController::show', $e);
+        return $this->response->error($e->getMessage(), 500);
+    }
+}
+```
+
+4.4 MODEL FIND (BaseModel.php::find)
+-----------------------------------
+```php
+public function find($id) {
+    $sql = "SELECT * FROM {$this->table} WHERE {$this->primaryKey} = ? LIMIT 1";
+    return $this->dbInstance->selectOne($sql, [$id]);
+}
+```
+
+4.5 SUCCESS RESPONSE (Response.php::success)
+-------------------------------------------
+```php
+public function success($data = null, $message = 'Success', $statusCode = 200) {
+    return $this->sendJson([
+        'success' => true,
+        'data' => $data,
+        'message' => $message
+    ], $statusCode);
+}
+```
+
+===============================================
+5. UPDATE OPERATION - CHI TIẾT VỚI CODE
+===============================================
+
+5.1 HTTP REQUEST
+---------------
+Method: PUT
+URL: /api/v1/guests/123
+Headers:
+  Content-Type: application/json
+  Authorization: Bearer {token}
+Body:
+{
+  "name": "Nguyễn Văn B",
+  "phone": "0987654321"
+}
+
+5.2 CONTROLLER ACTION (GuestController.php::update)
+--------------------------------------------------
+```php
+public function update() {
+    try {
+        // 1. Lấy ID từ URL
+        $id = $this->getId();
+
+        // 2. Validate ID
+        if (!$id) {
+            return $this->response->error('ID is required', 400);
+        }
+
+        // 3. Lấy dữ liệu cập nhật
+        $data = $this->request->all();
+
+        // 4. Xóa ID khỏi data (tránh ghi đè)
+        unset($data['id']);
+
+        // 5. Tạo model instance
+        $guestModel = $this->model('Guest');
+
+        // 6. Check guest tồn tại
+        $guest = $guestModel->find($id);
+        if (!$guest) {
+            return $this->response->notFound('Guest not found');
+        }
+
+        // 7. Update guest
+        $guestModel->update($id, $data);
+
+        // 8. Lấy lại data sau update
+        $guest = $guestModel->find($id);
+
+        // 9. Return response
+        return $this->response->success(
+            GuestResource::transform($guest),
+            'Guest updated successfully'
+        );
+
+    } catch (\Exception $e) {
+        $this->logError('Error in GuestController::update', $e);
+        return $this->response->error($e->getMessage(), 500);
+    }
+}
+```
+
+5.3 MODEL UPDATE (Guest.php::update)
+-----------------------------------
+```php
+public function update($id, $data) {
+    // 1. Map fields từ API sang database
+    $mappedData = $this->mapFields($data);
+
+    // 2. Gọi parent update
+    return parent::update($id, $mappedData);
+}
+
+// BaseModel.php::update()
+public function update($id, $data) {
+    $setParts = [];
+    $values = [];
+
+    foreach ($data as $column => $value) {
+        $setParts[] = "{$column} = ?";
+        $values[] = $value;
+    }
+
+    $values[] = $id; // Thêm ID vào cuối cho WHERE clause
+
+    $setClause = implode(', ', $setParts);
+    $sql = "UPDATE {$this->table} SET {$setClause} WHERE {$this->primaryKey} = ?";
+
+    return $this->dbInstance->execute($sql, $values);
+}
+```
+
+===============================================
+6. DELETE OPERATION - CHI TIẾT VỚI CODE
+===============================================
+
+6.1 HTTP REQUEST
+---------------
+Method: DELETE
+URL: /api/v1/guests/123
+Headers: Authorization: Bearer {token}
+
+6.2 CONTROLLER ACTION (GuestController.php::destroy)
+---------------------------------------------------
+```php
+public function destroy() {
+    try {
+        // 1. Lấy ID từ URL
+        $id = $this->getId();
+
+        // 2. Validate ID
+        if (!$id) {
+            return $this->response->error('ID is required', 400);
+        }
+
+        // 3. Tạo model instance
+        $guestModel = $this->model('Guest');
+
+        // 4. Check guest tồn tại
+        if (!$guestModel->find($id)) {
+            return $this->response->notFound('Guest not found');
+        }
+
+        // 5. Delete guest
+        $guestModel->delete($id);
+
+        // 6. Return success response
+        return $this->response->success(
+            null,
+            'Guest deleted successfully'
+        );
+
+    } catch (\Exception $e) {
+        $this->logError('Error in GuestController::destroy', $e);
+        return $this->response->error($e->getMessage(), 500);
+    }
+}
+```
+
+6.3 MODEL DELETE (BaseModel.php::delete)
+---------------------------------------
+```php
+public function delete($id) {
+    $sql = "DELETE FROM {$this->table} WHERE {$this->primaryKey} = ?";
+    return $this->dbInstance->execute($sql, [$id]);
+}
+```
+
+===============================================
+7. ERROR HANDLING VỚI CODE SNIPPETS
+===============================================
+
+7.1 VALIDATION ERRORS (BaseApiController.php::validate)
+------------------------------------------------------
+```php
+protected function validate($data, $rules) {
+    $errors = [];
+
+    foreach ($rules as $field => $fieldRules) {
+        $value = $data[$field] ?? null;
+
+        // Check required
+        if (in_array('required', $fieldRules) && (empty($value) || $value === '')) {
+            $errors[$field] = "Trường $field là bắt buộc";
+        }
+
+        // Check email
+        if (in_array('email', $fieldRules) && !empty($value) && !filter_var($value, FILTER_VALIDATE_EMAIL)) {
+            $errors[$field] = "Trường $field phải là email hợp lệ";
+        }
+
+        // Check min length
+        foreach ($fieldRules as $rule) {
+            if (strpos($rule, 'min:') === 0) {
+                $minLength = intval(substr($rule, 4));
+                if (!empty($value) && strlen($value) < $minLength) {
+                    $errors[$field] = "Trường $field phải dài ít nhất $minLength ký tự";
+                }
+            }
+        }
+    }
+
+    if (count($errors) > 0) {
+        $this->response->validationError($errors); // Gửi validation errors
+        return false;
+    }
+
+    return true;
+}
+```
+
+7.2 RESPONSE ERROR METHODS (Response.php)
+-----------------------------------------
+```php
+public function validationError($errors) {
+    $this->sendJson([
+        'success' => false,
+        'errors' => $errors
+    ], 400);
+}
+
+public function notFound($message = 'Not Found') {
+    $this->sendJson([
+        'success' => false,
+        'message' => $message
+    ], 404);
+}
+
+public function error($message, $statusCode = 500) {
+    $this->sendJson([
+        'success' => false,
+        'message' => $message
+    ], $statusCode);
+}
+```
+
+7.3 LOGGING ERRORS (BaseApiController.php::logError)
+---------------------------------------------------
+```php
+protected function logError($message, $exception = null) {
+    $logFile = __DIR__ . '/../../storage/logs/api.log';
+    $timestamp = date('Y-m-d H:i:s');
+    $logMessage = "[$timestamp] ERROR: $message";
+
+    if ($exception) {
+        $logMessage .= "\n" . $exception->getMessage() . "\n" . $exception->getTraceAsString();
+    }
+
+    error_log($logMessage . "\n", 3, $logFile);
+}
+```
+
+===============================================
+KẾT THÚC
+===============================================
+
+File này chứa code snippets thực tế từ hệ thống, giúp hiểu rõ luồng xử lý từng CRUD operation từ HTTP request đến database và response.

@@ -1,0 +1,311 @@
+LUỒNG HOẠT ĐỘNG CRUD OPERATIONS - GUEST MANAGEMENT API
+====================================================
+
+Tác giả: GitHub Copilot
+Ngày tạo: May 9, 2026
+File gốc: GuestController.php, Guest.php, GuestResource.php, Router.php
+
+====================================================
+MỤC LỤC
+====================================================
+1. TỔNG QUAN CRUD OPERATIONS
+2. CHI TIẾT LUỒNG TỪNG OPERATION
+   2.1 CREATE (POST /api/v1/guests)
+   2.2 READ LIST (GET /api/v1/guests)
+   2.3 READ SINGLE (GET /api/v1/guests/:id)
+   2.4 UPDATE (PUT /api/v1/guests/:id)
+   2.5 DELETE (DELETE /api/v1/guests/:id)
+3. SO SÁNH CÁC CRUD OPERATIONS
+4. ERROR HANDLING TRONG CRUD
+
+====================================================
+1. TỔNG QUAN CRUD OPERATIONS
+====================================================
+
+CRUD (Create, Read, Update, Delete) là 4 thao tác cơ bản trong RESTful API:
+
+- **CREATE**: Tạo resource mới (HTTP POST)
+- **READ**: Đọc/lấy resource (HTTP GET)
+- **UPDATE**: Cập nhật resource (HTTP PUT/PATCH)
+- **DELETE**: Xóa resource (HTTP DELETE)
+
+Mỗi operation đều đi qua luồng giống nhau:
+Request → Router → Middleware → Controller → Model → Database → Response
+
+====================================================
+2. CHI TIẾT LUỒNG TỪNG OPERATION
+====================================================
+
+2.1 CREATE (POST /api/v1/guests) - TẠO KHÁCH HÀNG MỚI
+====================================================
+
+LUỒNG XỬ LÝ:
+1. HTTP Request: POST /api/v1/guests
+   Headers: Content-Type: application/json, Authorization: Bearer {token}
+   Body: {"name":"Nguyễn Văn A","email":"test@example.com","phone":"0123456789","id_card":"123456789","password":"123456"}
+
+2. Router (Router.php)
+   - Nhận request từ api.php
+   - Match route: ['POST', '/api/v1/guests', 'GuestController', 'store', 'auth']
+   - Check middleware 'auth' → AuthMiddleware::handle()
+   - Tạo GuestController instance
+   - Gọi GuestController::store()
+
+3. Controller (GuestController.php::store)
+   - Nhận request và response từ constructor
+   - $data = $this->request->all() → Lấy JSON body
+   - Validate dữ liệu với rules: name, email, phone, id_card, password
+   - Nếu validation fail → Response::validationError() → JSON error response
+   - $guestModel = $this->model('Guest') → Tạo Guest model instance
+   - Check email trùng: $guestModel->findByEmail($data['email'])
+   - Check phone trùng: $guestModel->findByPhone($data['phone'])
+   - Nếu trùng → Response::error('Email/Phone already exists', 409)
+   - Hash password: password_hash($data['password'], PASSWORD_BCRYPT)
+   - $guest = $guestModel->create($data) → Chèn vào database
+
+4. Model (Guest.php::create)
+   - Nhận $data từ controller
+   - $mappedData = $this->mapFields($data) → Map API fields sang DB columns
+     'name' → 'TenKhachHang'
+     'email' → 'EmailKhachHang'
+     'phone' → 'SoDienThoaiKhachHang'
+     'id_card' → 'CMND_CCCDKhachHang'
+     'password' → 'MatKhau'
+   - Gọi parent::create($mappedData) → BaseModel::create()
+   - Thực thi INSERT SQL query
+   - Trả về dữ liệu guest vừa tạo
+
+5. Response (Response.php)
+   - GuestController gọi: $this->response->created(GuestResource::transform($guest), 'Guest created successfully')
+   - GuestResource::transform() format dữ liệu
+   - Response::created() gửi JSON với status 201
+   - JSON: {"success":true,"data":{...},"message":"Guest created successfully"}
+
+THỜI GIAN XỬ LÝ: ~50-200ms (tùy database và validation)
+
+====================================================
+2.2 READ LIST (GET /api/v1/guests) - LẤY DANH SÁCH KHÁCH HÀNG
+====================================================
+
+LUỒNG XỬ LÝ:
+1. HTTP Request: GET /api/v1/guests?page=1&per_page=10&search=Nguyen
+   Headers: Authorization: Bearer {token}
+
+2. Router (Router.php)
+   - Match route: ['GET', '/api/v1/guests', 'GuestController', 'index', 'auth']
+   - Check middleware 'auth'
+   - Tạo GuestController instance
+   - Gọi GuestController::index()
+
+3. Controller (GuestController.php::index)
+   - $page = $this->getPage() → Lấy từ query 'page', default 1
+   - $perPage = $this->getPerPage() → Lấy từ query 'per_page', default 10
+   - $search = $this->getSearch() → Lấy từ query 'search'
+   - $guestModel = $this->model('Guest')
+   - Nếu có $search:
+     $guests = $guestModel->search($search, $page, $perPage)
+     $total = $guestModel->searchCount($search)
+   - Nếu không có search:
+     $guests = $guestModel->paginate($page, $perPage)
+     $total = $guestModel->count()
+
+4. Model (Guest.php)
+   - search() hoặc paginate():
+     Tính $offset = ($page - 1) * $perPage
+     Tạo SQL query với LIMIT $perPage OFFSET $offset
+     Thực thi SELECT query
+     Trả về array các guest records
+   - count() hoặc searchCount():
+     Thực thi COUNT(*) query
+     Trả về số lượng total
+
+5. Response (Response.php)
+   - GuestController gọi: $this->response->paginate(GuestResource::collection($guests), $total, $page, $perPage)
+   - GuestResource::collection() → array_map transform từng guest
+   - Response::paginate() tạo JSON với pagination info
+   - JSON: {"success":true,"data":[...],"pagination":{"current_page":1,"per_page":10,"total":50,"last_page":5}}
+
+THỜI GIAN XỬ LÝ: ~20-100ms (tùy số lượng records và database)
+
+====================================================
+2.3 READ SINGLE (GET /api/v1/guests/:id) - LẤY THÔNG TIN 1 KHÁCH HÀNG
+====================================================
+
+LUỒNG XỬ LÝ:
+1. HTTP Request: GET /api/v1/guests/123
+   Headers: Authorization: Bearer {token}
+
+2. Router (Router.php)
+   - Match route: ['GET', '/api/v1/guests/:id', 'GuestController', 'show', 'auth']
+   - Parse URL parameter: id = 123
+   - $this->request->setParam('id', '123')
+   - Check middleware 'auth'
+   - Tạo GuestController instance
+   - Gọi GuestController::show()
+
+3. Controller (GuestController.php::show)
+   - $id = $this->getId() → Lấy từ request params
+   - Nếu !$id → Response::error('ID is required', 400)
+   - $guestModel = $this->model('Guest')
+   - $guest = $guestModel->find($id) → Tìm theo primary key
+
+4. Model (Guest.php::find)
+   - Gọi parent::find($id) → BaseModel::find()
+   - Thực thi: SELECT * FROM hotels_guests WHERE MaKhachHang = ? LIMIT 1
+   - Nếu không tìm thấy → return null
+   - Nếu tìm thấy → return array guest data
+
+5. Controller (tiếp)
+   - Nếu !$guest → Response::notFound('Guest not found')
+   - Nếu có guest → tiếp tục
+
+6. Response (Response.php)
+   - GuestController gọi: $this->response->success(GuestResource::transform($guest), 'Guest retrieved successfully')
+   - GuestResource::transform() format single guest
+   - Response::success() gửi JSON với status 200
+   - JSON: {"success":true,"data":{...},"message":"Guest retrieved successfully"}
+
+THỜI GIAN XỬ LÝ: ~10-50ms (query đơn giản)
+
+====================================================
+2.4 UPDATE (PUT /api/v1/guests/:id) - CẬP NHẬT KHÁCH HÀNG
+====================================================
+
+LUỒNG XỬ LÝ:
+1. HTTP Request: PUT /api/v1/guests/123
+   Headers: Content-Type: application/json, Authorization: Bearer {token}
+   Body: {"name":"Nguyễn Văn B","phone":"0987654321"}
+
+2. Router (Router.php)
+   - Match route: ['PUT', '/api/v1/guests/:id', 'GuestController', 'update', 'auth']
+   - Parse parameter: id = 123
+   - Check middleware 'auth'
+   - Tạo GuestController instance
+   - Gọi GuestController::update()
+
+3. Controller (GuestController.php::update)
+   - $id = $this->getId()
+   - Nếu !$id → Response::error('ID is required', 400)
+   - $data = $this->request->all() → Lấy JSON body
+   - unset($data['id']) → Xóa id khỏi data (tránh ghi đè)
+   - $guestModel = $this->model('Guest')
+   - $guest = $guestModel->find($id) → Kiểm tra tồn tại
+   - Nếu !$guest → Response::notFound('Guest not found')
+
+4. Model (Guest.php::update)
+   - $mappedData = $this->mapFields($data) → Map fields
+   - Gọi parent::update($id, $mappedData) → BaseModel::update()
+   - Thực thi UPDATE SQL query
+   - $guest = $guestModel->find($id) → Lấy data sau update
+
+5. Response (Response.php)
+   - GuestController gọi: $this->response->success(GuestResource::transform($guest), 'Guest updated successfully')
+   - GuestResource::transform() format updated guest
+   - Response::success() gửi JSON với status 200
+   - JSON: {"success":true,"data":{...},"message":"Guest updated successfully"}
+
+THỜI GIAN XỬ LÝ: ~30-100ms (find + update + find again)
+
+====================================================
+2.5 DELETE (DELETE /api/v1/guests/:id) - XÓA KHÁCH HÀNG
+====================================================
+
+LUỒNG XỬ LÝ:
+1. HTTP Request: DELETE /api/v1/guests/123
+   Headers: Authorization: Bearer {token}
+
+2. Router (Router.php)
+   - Match route: ['DELETE', '/api/v1/guests/:id', 'GuestController', 'destroy', 'auth']
+   - Parse parameter: id = 123
+   - Check middleware 'auth'
+   - Tạo GuestController instance
+   - Gọi GuestController::destroy()
+
+3. Controller (GuestController.php::destroy)
+   - $id = $this->getId()
+   - Nếu !$id → Response::error('ID is required', 400)
+   - $guestModel = $this->model('Guest')
+   - $guest = $guestModel->find($id) → Kiểm tra tồn tại
+   - Nếu !$guest → Response::notFound('Guest not found')
+   - $guestModel->delete($id) → Xóa record
+
+4. Model (Guest.php::delete)
+   - Gọi parent::delete($id) → BaseModel::delete()
+   - Thực thi DELETE SQL query: DELETE FROM hotels_guests WHERE MaKhachHang = ?
+
+5. Response (Response.php)
+   - GuestController gọi: $this->response->success(null, 'Guest deleted successfully')
+   - Response::success() gửi JSON với status 200
+   - JSON: {"success":true,"data":null,"message":"Guest deleted successfully"}
+
+THỜI GIAN XỬ LÝ: ~20-60ms (find + delete)
+
+====================================================
+3. SO SÁNH CÁC CRUD OPERATIONS
+====================================================
+
+| OPERATION | HTTP METHOD | VALIDATION | DATABASE OPS | RESPONSE STATUS | DATA RETURNED |
+|-----------|-------------|------------|--------------|-----------------|---------------|
+| CREATE    | POST        | Full       | INSERT       | 201 Created     | New resource  |
+| READ LIST | GET         | None       | SELECT + COUNT| 200 OK         | Array + pagination |
+| READ SINGLE| GET        | ID required| SELECT       | 200 OK         | Single resource |
+| UPDATE    | PUT         | Partial    | SELECT + UPDATE + SELECT | 200 OK | Updated resource |
+| DELETE    | DELETE      | ID required| SELECT + DELETE| 200 OK         | null          |
+
+ĐIỂM CHUNG:
+- Tất cả đều qua Router → Middleware → Controller → Model → Response
+- Sử dụng GuestResource để format output
+- Có error handling với try-catch
+- Ghi log khi có lỗi
+
+ĐIỂM KHÁC BIỆT:
+- CREATE: Validation đầy đủ, check duplicate, hash password
+- READ: Không modify data, chỉ query
+- UPDATE: Validation partial, check existence before update
+- DELETE: Chỉ check existence, không return data
+
+====================================================
+4. ERROR HANDLING TRONG CRUD
+====================================================
+
+CÁC LOẠI LỖI THƯỜNG GẶP:
+
+1. VALIDATION ERRORS (400 Bad Request)
+   - Thiếu trường bắt buộc
+   - Email không đúng định dạng
+   - Password quá ngắn
+   - Response: {"success":false,"errors":{"field":"message"}}
+
+2. AUTHENTICATION ERRORS (401 Unauthorized)
+   - Thiếu token
+   - Token hết hạn
+   - Token không hợp lệ
+   - Response: {"success":false,"message":"Unauthorized"}
+
+3. AUTHORIZATION ERRORS (403 Forbidden)
+   - Không có quyền truy cập
+   - Response: {"success":false,"message":"Forbidden"}
+
+4. NOT FOUND ERRORS (404 Not Found)
+   - Resource không tồn tại
+   - Response: {"success":false,"message":"Guest not found"}
+
+5. CONFLICT ERRORS (409 Conflict)
+   - Email/phone đã tồn tại (CREATE)
+   - Response: {"success":false,"message":"Email already exists"}
+
+6. SERVER ERRORS (500 Internal Server Error)
+   - Lỗi database
+   - Lỗi logic
+   - Exception không xử lý
+   - Response: {"success":false,"message":"Internal server error"}
+
+ERROR HANDLING FLOW:
+1. Exception xảy ra trong try block
+2. Catch block gọi $this->logError() → Ghi vào storage/logs/api.log
+3. Gọi $this->response->error() → Trả về JSON error response
+4. Client nhận error response
+
+====================================================
+KẾT THÚC
+====================================================

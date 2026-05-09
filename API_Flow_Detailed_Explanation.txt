@@ -1,0 +1,625 @@
+LUỒNG XỬ LÝ RESTFUL API - HOTEL MANAGEMENT SYSTEM
+===============================================
+
+Tác giả: GitHub Copilot
+Ngày tạo: May 9, 2026
+File gốc: api.php, Router.php, Routes.php, GuestController.php, Guest.php, GuestResource.php
+
+===============================================
+MỤC LỤC
+===============================================
+1. TỔNG QUAN LUỒNG XỬ LÝ API
+2. CHI TIẾT LUỒNG TỪNG FILE
+   2.1 api.php - Entry Point
+   2.2 Router.php - Routing Engine
+   2.3 Routes.php - Route Definitions
+   2.4 BaseApiController.php - Base Controller
+   2.5 GuestController.php - Specific Controller
+   2.6 Guest.php (Model) - Data Access Layer
+   2.7 GuestResource.php - Response Formatting
+   2.8 Response.php - HTTP Response Handler
+3. VÍ DỤ LUỒNG ĐẦY ĐỦ CHO GET /api/v1/guests
+4. SƠ ĐỒ LUỒNG
+
+===============================================
+1. TỔNG QUAN LUỒNG XỬ LÝ API
+===============================================
+
+Luồng xử lý RESTful API trong hệ thống quản lý khách sạn tuân theo mô hình MVC (Model-View-Controller)
+với kiến trúc phân tầng:
+
+Request → Router → Controller → Model → Database → Model → Resource → Response
+
+- **Entry Point**: api.php
+- **Routing**: Router.php + Routes.php
+- **Controller Layer**: BaseApiController + Specific Controllers
+- **Model Layer**: BaseModel + Specific Models
+- **Response Layer**: Resources + Response Handler
+
+===============================================
+2. CHI TIẾT LUỒNG TỪNG FILE
+===============================================
+
+2.1 api.php - ENTRY POINT
+===============================================
+
+FILE: api.php
+MÔ TẢ: File đầu tiên được gọi khi có request API, thiết lập môi trường và khởi tạo các component chính
+
+DÒNG CODE CHI TIẾT:
+
+<?php
+/**
+ * Hotel Management REST API - Entry Point
+ */
+
+// Define base path
+define('BASE_PATH', __DIR__); // Định nghĩa đường dẫn gốc của project
+
+// Enable error reporting
+error_reporting(E_ALL); // Bật báo lỗi để debug
+ini_set('display_errors', 0); // Không hiển thị lỗi ra browser (security)
+ini_set('log_errors', 1); // Ghi lỗi vào log file
+
+// Start session for API authentication
+session_start(); // Khởi tạo session để lưu authentication data
+
+// Create storage/logs directory if it doesn't exist
+$logDir = BASE_PATH . '/storage/logs'; // Tạo thư mục logs nếu chưa có
+if (!is_dir($logDir)) {
+    @mkdir($logDir, 0755, true); // Tạo thư mục với quyền 0755
+}
+
+// Autoloader for our namespaced classes
+spl_autoload_register(function($class) { // Tự động load các class theo namespace
+    $file = BASE_PATH . '/src/' . str_replace('\\', '/', $class) . '.php'; // Map namespace sang file path
+    if (file_exists($file)) {
+        require_once $file; // Load file nếu tồn tại
+    }
+});
+
+// Load database connection
+require_once BASE_PATH . '/MVC/Core/connectDB.php'; // Load kết nối database
+
+// Import necessary classes
+use Shared\Http\Request; // Import class Request để xử lý HTTP request
+use Shared\Http\Response; // Import class Response để tạo HTTP response
+use Shared\Http\Router; // Import class Router để routing
+
+try {
+    // Create request and response objects
+    $request = new Request(); // Tạo instance Request để parse HTTP request
+    $response = new Response(); // Tạo instance Response để tạo HTTP response
+    
+    // Create router
+    $router = new Router($request, $response); // Tạo router với request và response
+    
+    // Load all routes
+    $router->loadRoutes(BASE_PATH . '/src/Api/Routes.php'); // Load định nghĩa routes từ file
+    
+    // Dispatch the request
+    $router->dispatch(); // Chuyển request đến controller phù hợp
+    
+} catch (\Exception $e) {
+    $response = new Response(); // Tạo response mới nếu có lỗi
+    $response->error($e->getMessage(), 500); // Trả về lỗi 500
+}
+
+===============================================
+2.2 Router.php - ROUTING ENGINE
+===============================================
+
+FILE: src/Shared/Http/Router.php
+MÔ TẢ: Xử lý routing, match URL với controller và action tương ứng
+
+DÒNG CODE CHI TIẾT:
+
+class Router {
+    private $routes = []; // Mảng lưu trữ tất cả routes
+    private $request; // Instance của Request
+    private $response; // Instance của Response
+
+    public function __construct(Request $request, Response $response) {
+        $this->request = $request; // Lưu request instance
+        $this->response = $response; // Lưu response instance
+    }
+
+    /**
+     * Load routes từ file
+     */
+    public function loadRoutes($routesFile) {
+        $routes = require $routesFile; // Load mảng routes từ file PHP
+        foreach ($routes as $route) {
+            $method = $route[0]; // HTTP method (GET, POST, etc.)
+            $path = $route[1]; // URL path (/api/v1/guests)
+            $controller = $route[2]; // Tên controller (GuestController)
+            $action = $route[3]; // Tên action (index, store, etc.)
+            $middleware = $route[4] ?? null; // Middleware (auth, admin, etc.)
+            $this->addRoute($method, $path, $controller, $action, $middleware); // Thêm route vào mảng
+        }
+        return $this;
+    }
+
+    /**
+     * Dispatch request đến controller phù hợp
+     */
+    public function dispatch() {
+        $requestMethod = $this->request->getMethod(); // Lấy HTTP method từ request
+        $requestPath = $this->request->getPath(); // Lấy URL path từ request
+
+        foreach ($this->routes as $route) { // Duyệt qua tất cả routes
+            $match = $this->matchRoute($route, $requestMethod, $requestPath); // Kiểm tra route có match không
+            if ($match !== false) {
+                return $this->handleRoute($route, $match); // Nếu match thì xử lý route
+            }
+        }
+
+        return $this->response->notFound('Endpoint not found'); // Nếu không match route nào thì 404
+    }
+
+    private function matchRoute($route, $method, $path) {
+        if ($route['method'] !== $method) { // Kiểm tra HTTP method có khớp không
+            return false;
+        }
+        return $this->matchPath($route['path'], $path); // Kiểm tra URL path có khớp không
+    }
+
+    private function matchPath($pattern, $path) {
+        // Chuyển /api/v1/guests/:id thành regex pattern
+        $pattern = preg_replace('/:(\w+)/', '(?P<$1>[^/]+)', $pattern); // Thay :id thành named group
+        $pattern = '#^' . $pattern . '$#'; // Tạo regex pattern đầy đủ
+
+        if (preg_match($pattern, $path, $matches)) { // Match URL với pattern
+            return $matches; // Trả về mảng matches nếu khớp
+        }
+        return false; // Trả về false nếu không khớp
+    }
+
+    private function handleRoute($route, $matches) {
+        // Check middleware first
+        if (isset($route['middleware']) && $route['middleware']) { // Kiểm tra có middleware không
+            if (!$this->checkMiddleware($route['middleware'])) { // Chạy middleware
+                return; // Nếu middleware fail thì dừng (middleware đã gửi response)
+            }
+        }
+
+        $controllerName = $route['controller']; // Lấy tên controller
+        $action = $route['action']; // Lấy tên action
+
+        // Tạo instance của controller
+        $controllerClass = "Api\\Controllers\\$controllerName"; // Tạo tên class đầy đủ với namespace
+        
+        if (!class_exists($controllerClass)) { // Kiểm tra class có tồn tại không
+            return $this->response->error("Controller $controllerName not found", 500);
+        }
+
+        try {
+            $controller = new $controllerClass($this->request, $this->response); // Tạo instance controller
+
+            if (!method_exists($controller, $action)) { // Kiểm tra method có tồn tại không
+                return $this->response->error("Action $action not found", 500);
+            }
+
+            // Lưu URL parameters vào request
+            foreach ($matches as $key => $value) { // Duyệt qua các named parameters
+                if (!is_numeric($key)) { // Bỏ qua numeric keys
+                    $this->request->setParam($key, $value); // Lưu parameter vào request
+                }
+            }
+
+            return call_user_func([$controller, $action]); // Gọi method của controller
+        } catch (\Exception $e) {
+            return $this->response->error($e->getMessage(), 500); // Xử lý exception
+        }
+    }
+
+    private function checkMiddleware($middleware) {
+        switch ($middleware) {
+            case 'auth': // Middleware xác thực
+                $authMiddleware = new \Shared\Middleware\AuthMiddleware(); // Tạo auth middleware
+                return $authMiddleware->handle(); // Chạy middleware và trả về kết quả
+            case 'admin': // Middleware kiểm tra quyền admin
+                $authMiddleware = new \Shared\Middleware\AuthMiddleware();
+                return $authMiddleware->checkRole('admin'); // Kiểm tra role admin
+            default:
+                return true; // Không có middleware hoặc middleware không xác định
+        }
+    }
+}
+
+===============================================
+2.3 Routes.php - ROUTE DEFINITIONS
+===============================================
+
+FILE: src/Api/Routes.php
+MÔ TẢ: Định nghĩa tất cả routes của API, map URL với controller và action
+
+DÒNG CODE CHI TIẾT:
+
+return [
+    // ============ GUESTS ============
+    ['GET', '/api/v1/guests', 'GuestController', 'index', 'auth'], // Route cho GET /api/v1/guests
+    ['POST', '/api/v1/guests', 'GuestController', 'store', 'auth'], // Route cho POST /api/v1/guests
+    ['GET', '/api/v1/guests/:id', 'GuestController', 'show', 'auth'], // Route cho GET /api/v1/guests/:id
+    ['PUT', '/api/v1/guests/:id', 'GuestController', 'update', 'auth'], // Route cho PUT /api/v1/guests/:id
+    ['DELETE', '/api/v1/guests/:id', 'GuestController', 'destroy', 'auth'], // Route cho DELETE /api/v1/guests/:id
+    // ... other routes
+];
+
+===============================================
+2.4 BaseApiController.php - BASE CONTROLLER
+===============================================
+
+FILE: src/Api/BaseApiController.php
+MÔ TẢ: Lớp base cho tất cả API controllers, cung cấp các method tiện ích
+
+DÒNG CODE CHI TIẾT:
+
+class BaseApiController {
+    protected $request; // Instance Request
+    protected $response; // Instance Response
+
+    public function __construct(Request $request, Response $response) {
+        $this->request = $request; // Inject request
+        $this->response = $response; // Inject response
+    }
+
+    /**
+     * Lấy model
+     */
+    protected function model($modelName) {
+        $modelClass = "Shared\\Models\\$modelName"; // Tạo tên class với namespace
+        if (!class_exists($modelClass)) { // Kiểm tra class tồn tại
+            throw new \Exception("Model $modelName not found");
+        }
+        return new $modelClass(); // Tạo instance model
+    }
+
+    /**
+     * Validate dữ liệu
+     */
+    protected function validate($data, $rules) {
+        $errors = []; // Mảng lưu lỗi validation
+        
+        foreach ($rules as $field => $fieldRules) { // Duyệt qua từng field
+            $value = $data[$field] ?? null; // Lấy giá trị của field
+            
+            // Check required
+            if (in_array('required', $fieldRules) && (empty($value) || $value === '')) {
+                $errors[$field] = "Trường $field là bắt buộc"; // Thêm lỗi nếu field bắt buộc nhưng trống
+            }
+            
+            // Check email
+            if (in_array('email', $fieldRules) && !empty($value) && !filter_var($value, FILTER_VALIDATE_EMAIL)) {
+                $errors[$field] = "Trường $field phải là email hợp lệ"; // Kiểm tra định dạng email
+            }
+            
+            // Check min length
+            foreach ($fieldRules as $rule) {
+                if (strpos($rule, 'min:') === 0) { // Nếu có rule min:
+                    $minLength = intval(substr($rule, 4)); // Lấy độ dài tối thiểu
+                    if (!empty($value) && strlen($value) < $minLength) {
+                        $errors[$field] = "Trường $field phải dài ít nhất $minLength ký tự";
+                    }
+                }
+            }
+        }
+        
+        if (count($errors) > 0) { // Nếu có lỗi
+            $this->response->validationError($errors); // Gửi response lỗi validation
+            return false; // Trả về false
+        }
+
+        return true; // Validation pass
+    }
+
+    /**
+     * Lấy ID từ URL params
+     */
+    protected function getId() {
+        return $this->request->param('id'); // Lấy parameter 'id' từ URL
+    }
+
+    /**
+     * Lấy page từ query
+     */
+    protected function getPage() {
+        return max(1, intval($this->request->query('page', 1))); // Lấy page, mặc định 1
+    }
+
+    /**
+     * Lấy per_page từ query
+     */
+    protected function getPerPage() {
+        return min(100, max(1, intval($this->request->query('per_page', 10)))); // Lấy per_page, giới hạn 1-100
+    }
+
+    /**
+     * Lấy search query từ query
+     */
+    protected function getSearch() {
+        return trim($this->request->query('search', '')); // Lấy search term
+    }
+
+    /**
+     * Log error
+     */
+    protected function logError($message, $exception = null) {
+        $logFile = __DIR__ . '/../../storage/logs/api.log'; // Đường dẫn file log
+        $timestamp = date('Y-m-d H:i:s'); // Timestamp
+        $logMessage = "[$timestamp] ERROR: $message"; // Tạo message log
+        
+        if ($exception) { // Nếu có exception
+            $logMessage .= "\n" . $exception->getMessage() . "\n" . $exception->getTraceAsString(); // Thêm chi tiết exception
+        }
+        
+        error_log($logMessage . "\n", 3, $logFile); // Ghi vào file log
+    }
+}
+
+===============================================
+2.5 GuestController.php - SPECIFIC CONTROLLER
+===============================================
+
+FILE: src/Api/Controllers/GuestController.php
+MÔ TẢ: Controller xử lý các request liên quan đến Guest (Khách hàng)
+
+DÒNG CODE CHI TIẾT:
+
+class GuestController extends BaseApiController {
+    // Kế thừa từ BaseApiController
+    
+    /**
+     * GET /api/v1/guests
+     * Lấy danh sách guests với pagination
+     */
+    public function index() { // Method xử lý GET /api/v1/guests
+        try {
+            $page = $this->getPage(); // Lấy số trang từ query parameter
+            $perPage = $this->getPerPage(); // Lấy số item/trang
+            $search = $this->getSearch(); // Lấy từ khóa tìm kiếm
+
+            $guestModel = $this->model('Guest'); // Tạo instance Guest model
+            
+            if ($search) { // Nếu có từ khóa tìm kiếm
+                $guests = $guestModel->search($search, $page, $perPage); // Tìm kiếm với phân trang
+                $total = $guestModel->searchCount($search); // Đếm tổng số kết quả
+            } else { // Nếu không có tìm kiếm
+                $guests = $guestModel->paginate($page, $perPage); // Lấy danh sách với phân trang
+                $total = $guestModel->count(); // Đếm tổng số guest
+            }
+
+            return $this->response->paginate( // Trả về response phân trang
+                GuestResource::collection($guests), // Format dữ liệu qua GuestResource
+                $total, // Tổng số item
+                $page, // Trang hiện tại
+                $perPage // Số item/trang
+            );
+        } catch (\Exception $e) {
+            $this->logError('Error in GuestController::index', $e); // Ghi log lỗi
+            return $this->response->error($e->getMessage(), 500); // Trả về lỗi 500
+        }
+    }
+
+    // ... other methods (store, show, update, destroy) - tương tự như đã giải thích trong file trước
+}
+
+===============================================
+2.6 Guest.php (Model) - DATA ACCESS LAYER
+===============================================
+
+FILE: src/Shared/Models/Guest.php
+MÔ TẢ: Model xử lý truy vấn database cho bảng hotels_guests
+
+DÒNG CODE CHI TIẾT:
+
+class Guest extends BaseModel {
+    protected $table = 'hotels_guests'; // Tên bảng database
+    protected $primaryKey = 'MaKhachHang'; // Khóa chính
+
+    /**
+     * Tìm guests theo tên (search)
+     */
+    public function search($searchTerm, $page = 1, $perPage = 10) {
+        try {
+            $offset = ($page - 1) * $perPage; // Tính offset cho pagination
+            $searchParam = "%{$searchTerm}%"; // Tạo parameter tìm kiếm với wildcard
+            $sql = "SELECT * FROM {$this->table} 
+                    WHERE TenKhachHang LIKE '{$searchParam}' 
+                    OR EmailKhachHang LIKE '{$searchParam}' 
+                    OR SoDienThoaiKhachHang LIKE '{$searchParam}'
+                    LIMIT {$perPage} OFFSET {$offset}"; // Query tìm kiếm với LIMIT và OFFSET
+            return $this->dbInstance->select($sql); // Thực thi query và trả về kết quả
+        } catch (\Exception $e) {
+            throw new \Exception("Error searching guests: " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Map API field names to database column names
+     */
+    protected function mapFields($data) {
+        $mappedData = []; // Mảng lưu dữ liệu đã map
+        $fieldMap = [ // Map từ API field sang database column
+            'name' => 'TenKhachHang',
+            'email' => 'EmailKhachHang',
+            'phone' => 'SoDienThoaiKhachHang',
+            'address' => 'DiaChi',
+            'id_card' => 'CMND_CCCDKhachHang',
+            'password' => 'MatKhau',
+        ];
+
+        foreach ($data as $key => $value) { // Duyệt qua từng field
+            $dbColumn = $fieldMap[$key] ?? $key; // Map field name sang column name
+            $mappedData[$dbColumn] = $value; // Lưu vào mảng mapped
+        }
+
+        return $mappedData; // Trả về dữ liệu đã map
+    }
+
+    /**
+     * Override create to map fields from API format to database format
+     */
+    public function create($data) {
+        $mappedData = $this->mapFields($data); // Map dữ liệu từ API format sang DB format
+        return parent::create($mappedData); // Gọi method create của BaseModel
+    }
+
+    // ... other methods
+}
+
+===============================================
+2.7 GuestResource.php - RESPONSE FORMATTING
+===============================================
+
+FILE: src/Api/Resources/GuestResource.php
+MÔ TẢ: Format dữ liệu Guest trước khi trả về API response
+
+DÒNG CODE CHI TIẾT:
+
+class GuestResource {
+    
+    /**
+     * Transform collection
+     */
+    public static function collection($guests) {
+        return array_map([self::class, 'transform'], $guests); // Áp dụng transform cho từng item
+    }
+    
+    /**
+     * Transform single guest
+     */
+    public static function transform($guest) {
+        if (!$guest) return null; // Nếu không có dữ liệu thì trả về null
+        
+        return [ // Trả về mảng đã format
+            'id' => $guest['MaKhachHang'] ?? null, // Map MaKhachHang sang id
+            'name' => trim(($guest['HoKhachHang'] ?? '') . ' ' . ($guest['TenKhachHang'] ?? '')) ?: null, // Ghép họ và tên
+            'email' => $guest['EmailKhachHang'] ?? null, // Map EmailKhachHang sang email
+            'phone' => $guest['SoDienThoaiKhachHang'] ?? null, // Map SoDienThoaiKhachHang sang phone
+            'address' => $guest['DiaChi'] ?? null, // Map DiaChi sang address
+            'id_card' => $guest['CMND_CCCDKhachHang'] ?? null, // Map CMND_CCCDKhachHang sang id_card
+            'created_at' => $guest['NgayTao'] ?? null, // Map NgayTao sang created_at
+            'updated_at' => $guest['NgayTao'] ?? null, // Map NgayTao sang updated_at
+        ];
+    }
+}
+
+===============================================
+2.8 Response.php - HTTP RESPONSE HANDLER
+===============================================
+
+FILE: src/Shared/Http/Response.php
+MÔ TẢ: Xử lý việc tạo và gửi HTTP response
+
+DÒNG CODE CHI TIẾT:
+
+class Response {
+    /**
+     * Send success response
+     */
+    public function success($data = null, $message = 'Success', $statusCode = 200) {
+        $this->sendJson([ // Gửi JSON response
+            'success' => true, // Flag thành công
+            'data' => $data, // Dữ liệu trả về
+            'message' => $message // Thông báo
+        ], $statusCode); // HTTP status code
+    }
+
+    /**
+     * Send paginated response
+     */
+    public function paginate($data, $total, $currentPage, $perPage) {
+        $this->sendJson([ // Gửi JSON response phân trang
+            'success' => true,
+            'data' => $data, // Dữ liệu các item
+            'pagination' => [ // Thông tin phân trang
+                'current_page' => $currentPage,
+                'per_page' => $perPage,
+                'total' => $total,
+                'last_page' => ceil($total / $perPage) // Tính số trang cuối
+            ]
+        ]);
+    }
+
+    /**
+     * Send error response
+     */
+    public function error($message, $statusCode = 500) {
+        $this->sendJson([ // Gửi JSON response lỗi
+            'success' => false,
+            'message' => $message
+        ], $statusCode);
+    }
+
+    private function sendJson($data, $statusCode = 200) {
+        http_response_code($statusCode); // Set HTTP status code
+        header('Content-Type: application/json; charset=utf-8'); // Set header JSON
+        echo json_encode($data, JSON_UNESCAPED_UNICODE); // Encode và gửi JSON
+        exit; // Dừng script
+    }
+}
+
+===============================================
+3. VÍ DỤ LUỒNG ĐẦY ĐỦ CHO GET /api/v1/guests
+===============================================
+
+1. User gửi request: GET /api/v1/guests?page=1&per_page=10
+2. api.php được gọi → khởi tạo Request, Response, Router
+3. Router load Routes.php → tìm route match
+4. Route match: ['GET', '/api/v1/guests', 'GuestController', 'index', 'auth']
+5. Router check middleware 'auth' → gọi AuthMiddleware
+6. AuthMiddleware validate token → pass
+7. Router tạo GuestController instance
+8. Router gọi GuestController::index()
+9. GuestController::index() gọi $this->model('Guest') → tạo Guest instance
+10. GuestController gọi $guestModel->paginate(1, 10)
+11. Guest model thực thi SQL query với LIMIT và OFFSET
+12. Database trả về kết quả → Guest model return array
+13. GuestController gọi GuestResource::collection($guests)
+14. GuestResource format từng guest thành API format
+15. GuestController gọi $this->response->paginate(data, total, page, perPage)
+16. Response class tạo JSON response với pagination info
+17. JSON được gửi về client
+
+===============================================
+4. SƠ ĐỒ LUỒNG
+===============================================
+
+HTTP Request
+    ↓
+api.php (Entry Point)
+    ↓
+Router::dispatch()
+    ↓
+Routes.php (Route Matching)
+    ↓
+Middleware Check (auth/admin)
+    ↓
+Controller Instantiation
+    ↓
+Controller::action() (GuestController::index)
+    ↓
+Model Instantiation ($this->model('Guest'))
+    ↓
+Model::method() (Guest::paginate)
+    ↓
+Database Query Execution
+    ↓
+Raw Database Results
+    ↓
+Model Data Processing
+    ↓
+Resource::transform() (GuestResource::collection)
+    ↓
+Formatted API Data
+    ↓
+Response::paginate() / Response::success()
+    ↓
+JSON HTTP Response
+    ↓
+Client
+
+===============================================
+KẾT THÚC
+===============================================

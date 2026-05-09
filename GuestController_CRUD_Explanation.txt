@@ -1,0 +1,407 @@
+GIẢI THÍCH CHI TIẾT TÍNH NĂNG QUẢN LÝ KHÁCH HÀNG (GUEST) - CRUD OPERATIONS
+================================================================================
+
+Tác giả: GitHub Copilot
+Ngày tạo: May 9, 2026
+File gốc: src/Api/Controllers/GuestController.php
+
+================================================================================
+MỤC LỤC
+================================================================================
+1. TỔNG QUAN VỀ GUEST CONTROLLER
+2. CHI TIẾT CRUD OPERATIONS
+   2.1 CREATE (POST /api/v1/guests)
+   2.2 READ - LIST (GET /api/v1/guests)
+   2.3 READ - SINGLE (GET /api/v1/guests/:id)
+   2.4 UPDATE (PUT /api/v1/guests/:id)
+   2.5 DELETE (DELETE /api/v1/guests/:id)
+3. TEST VỚI POSTMAN
+4. LƯU Ý QUAN TRỌNG
+
+================================================================================
+1. TỔNG QUAN VỀ GUEST CONTROLLER
+================================================================================
+
+GuestController là một RESTful API controller trong hệ thống quản lý khách sạn,
+xử lý các thao tác CRUD (Create, Read, Update, Delete) cho thực thể "Guest" (Khách hàng).
+
+- Kế thừa từ BaseApiController
+- Sử dụng GuestResource để format dữ liệu trả về
+- Sử dụng GuestModel để tương tác với database
+- Bao gồm validation, error handling, và logging
+
+================================================================================
+2. CHI TIẾT CRUD OPERATIONS
+================================================================================
+
+2.1 CREATE (POST /api/v1/guests) - TẠO KHÁCH HÀNG MỚI
+================================================================================
+
+PHƯƠNG THỨC: store()
+MÔ TẢ: Tạo một khách hàng mới với thông tin được cung cấp qua JSON body
+
+DÒNG CODE CHI TIẾT:
+
+public function store() {
+    // Khai báo phương thức store() - xử lý POST request
+    try {
+        // Bắt đầu try-catch block để xử lý ngoại lệ
+
+        $data = $this->request->all(); // Lấy tất cả dữ liệu đầu vào từ JSON body request
+
+        // Gọi hàm validate() để kiểm tra dữ liệu đầu vào. Nếu không hợp lệ, hàm sẽ tự động trả về response lỗi và dừng thực thi.
+        if (!$this->validate($data, [
+            'name' => ['required'], // Kiểm tra trường 'name' bắt buộc phải có
+            'email' => ['required', 'email'], // Kiểm tra 'email' bắt buộc và đúng định dạng email
+            'phone' => ['required'], // Kiểm tra 'phone' bắt buộc
+            'id_card' => ['required'], // Kiểm tra 'id_card' bắt buộc
+            'password' => ['required', 'min:6'], // Kiểm tra 'password' bắt buộc và tối thiểu 6 ký tự
+        ])) {
+            return; // Nếu validate() trả về false, dừng thực thi (đã gửi response lỗi)
+        }
+
+        $guestModel = $this->model('Guest'); // Tạo instance của GuestModel để tương tác database
+        
+        // Check if email already exists
+        $existingGuest = $guestModel->findByEmail($data['email']); // Tìm khách hàng có email trùng
+        if ($existingGuest) {
+            return $this->response->error('Email already exists', 409); // Trả về lỗi 409 nếu email đã tồn tại
+        }
+
+        // Check if phone already exists
+        $existingPhone = $guestModel->findByPhone($data['phone']); // Tìm khách hàng có số điện thoại trùng
+        if ($existingPhone) {
+            return $this->response->error('Phone already exists', 409); // Trả về lỗi 409 nếu phone đã tồn tại
+        }
+
+        // Hash password
+        $data['password'] = password_hash($data['password'], PASSWORD_BCRYPT); // Mã hóa mật khẩu bằng bcrypt
+
+        $guest = $guestModel->create($data); // Chèn dữ liệu vào database và trả về guest vừa tạo
+
+        return $this->response->created( // Trả về response thành công với status 201
+            GuestResource::transform($guest), // Transform dữ liệu qua GuestResource
+            'Guest created successfully' // Thông báo thành công
+        );
+    } catch (\Exception $e) {
+        $this->logError('Error in GuestController::store', $e); // Ghi log lỗi
+        return $this->response->error($e->getMessage(), 500); // Trả về lỗi 500
+    }
+}
+
+2.2 READ - LIST (GET /api/v1/guests) - LẤY DANH SÁCH KHÁCH HÀNG
+================================================================================
+
+PHƯƠNG THỨC: index()
+MÔ TẢ: Lấy danh sách khách hàng với phân trang và tìm kiếm
+
+DÒNG CODE CHI TIẾT:
+
+public function index() {
+    // Khai báo phương thức index() - xử lý GET request cho danh sách
+    try {
+        // Bắt đầu try-catch block
+
+        $page = $this->getPage(); // Lấy số trang từ query parameter (mặc định 1)
+        $perPage = $this->getPerPage(); // Lấy số item/trang từ query parameter (mặc định 15)
+        $search = $this->getSearch(); // Lấy từ khóa tìm kiếm từ query parameter
+
+        $guestModel = $this->model('Guest'); // Tạo instance GuestModel
+        
+        if ($search) { // Nếu có từ khóa tìm kiếm
+            $guests = $guestModel->search($search, $page, $perPage); // Tìm kiếm với phân trang
+            $total = $guestModel->searchCount($search); // Đếm tổng số kết quả tìm kiếm
+        } else { // Nếu không có tìm kiếm
+            $guests = $guestModel->paginate($page, $perPage); // Lấy danh sách với phân trang
+            $total = $guestModel->count(); // Đếm tổng số khách hàng
+        }
+
+        return $this->response->paginate( // Trả về response phân trang
+            GuestResource::collection($guests), // Transform collection qua GuestResource
+            $total, // Tổng số item
+            $page, // Trang hiện tại
+            $perPage // Số item/trang
+        );
+    } catch (\Exception $e) {
+        $this->logError('Error in GuestController::index', $e); // Ghi log lỗi
+        return $this->response->error($e->getMessage(), 500); // Trả về lỗi 500
+    }
+}
+
+2.3 READ - SINGLE (GET /api/v1/guests/:id) - LẤY THÔNG TIN 1 KHÁCH HÀNG
+================================================================================
+
+PHƯƠNG THỨC: show()
+MÔ TẢ: Lấy thông tin chi tiết của một khách hàng theo ID
+
+DÒNG CODE CHI TIẾT:
+
+public function show() {
+    // Khai báo phương thức show() - xử lý GET request cho item cụ thể
+    try {
+        // Bắt đầu try-catch block
+
+        $id = $this->getId(); // Lấy ID từ URL parameter
+        
+        if (!$id) { // Nếu không có ID
+            return $this->response->error('ID is required', 400); // Trả về lỗi 400
+        }
+
+        $guestModel = $this->model('Guest'); // Tạo instance GuestModel
+        $guest = $guestModel->find($id); // Tìm khách hàng theo ID
+
+        if (!$guest) { // Nếu không tìm thấy khách hàng
+            return $this->response->notFound('Guest not found'); // Trả về lỗi 404
+        }
+
+        return $this->response->success( // Trả về response thành công
+            GuestResource::transform($guest), // Transform dữ liệu qua GuestResource
+            'Guest retrieved successfully' // Thông báo thành công
+        );
+    } catch (\Exception $e) {
+        $this->logError('Error in GuestController::show', $e); // Ghi log lỗi
+        return $this->response->error($e->getMessage(), 500); // Trả về lỗi 500
+    }
+}
+
+2.4 UPDATE (PUT /api/v1/guests/:id) - CẬP NHẬT KHÁCH HÀNG
+================================================================================
+
+PHƯƠNG THỨC: update()
+MÔ TẢ: Cập nhật thông tin khách hàng theo ID
+
+DÒNG CODE CHI TIẾT:
+
+public function update() {
+    // Khai báo phương thức update() - xử lý PUT request
+    try {
+        // Bắt đầu try-catch block
+
+        $id = $this->getId(); // Lấy ID từ URL parameter
+        
+        if (!$id) { // Nếu không có ID
+            return $this->response->error('ID is required', 400); // Trả về lỗi 400
+        }
+
+        $data = $this->request->all(); // Lấy dữ liệu cập nhật từ JSON body
+        unset($data['id']); // Xóa trường 'id' khỏi dữ liệu cập nhật (tránh ghi đè)
+
+        $guestModel = $this->model('Guest'); // Tạo instance GuestModel
+        $guest = $guestModel->find($id); // Tìm khách hàng cần cập nhật
+
+        if (!$guest) { // Nếu không tìm thấy
+            return $this->response->notFound('Guest not found'); // Trả về lỗi 404
+        }
+
+        $guestModel->update($id, $data); // Cập nhật dữ liệu trong database
+        $guest = $guestModel->find($id); // Lấy lại dữ liệu sau khi cập nhật
+
+        return $this->response->success( // Trả về response thành công
+            GuestResource::transform($guest), // Transform dữ liệu cập nhật
+            'Guest updated successfully' // Thông báo thành công
+        );
+    } catch (\Exception $e) {
+        $this->logError('Error in GuestController::update', $e); // Ghi log lỗi
+        return $this->response->error($e->getMessage(), 500); // Trả về lỗi 500
+    }
+}
+
+2.5 DELETE (DELETE /api/v1/guests/:id) - XÓA KHÁCH HÀNG
+================================================================================
+
+PHƯƠNG THỨC: destroy()
+MÔ TẢ: Xóa một khách hàng theo ID
+
+DÒNG CODE CHI TIẾT:
+
+public function destroy() {
+    // Khai báo phương thức destroy() - xử lý DELETE request
+    try {
+        // Bắt đầu try-catch block
+
+        $id = $this->getId(); // Lấy ID từ URL parameter
+        
+        if (!$id) { // Nếu không có ID
+            return $this->response->error('ID is required', 400); // Trả về lỗi 400
+        }
+
+        $guestModel = $this->model('Guest'); // Tạo instance GuestModel
+        if (!$guestModel->find($id)) { // Kiểm tra xem khách hàng có tồn tại không
+            return $this->response->notFound('Guest not found'); // Trả về lỗi 404 nếu không tồn tại
+        }
+
+        $guestModel->delete($id); // Xóa khách hàng khỏi database
+
+        return $this->response->success( // Trả về response thành công
+            null, // Không có dữ liệu trả về
+            'Guest deleted successfully' // Thông báo thành công
+        );
+    } catch (\Exception $e) {
+        $this->logError('Error in GuestController::destroy', $e); // Ghi log lỗi
+        return $this->response->error($e->getMessage(), 500); // Trả về lỗi 500
+    }
+}
+
+================================================================================
+3. TEST VỚI POSTMAN
+================================================================================
+
+Để test các API endpoints, bạn cần:
+
+1. Import file Hotel_Management_API.postman_collection.json vào Postman
+2. Set up environment với file postman/Hotel_Management_Environment.json
+3. Thực hiện các request sau:
+
+3.1 CREATE GUEST (POST /api/v1/guests)
+--------------------------------------
+Method: POST
+URL: {{base_url}}/api/v1/guests
+Headers:
+  Content-Type: application/json
+  Authorization: Bearer {{token}} (nếu cần authentication)
+
+Body (raw JSON):
+{
+  "name": "Nguyễn Văn A",
+  "email": "nguyenvana@example.com",
+  "phone": "0123456789",
+  "id_card": "123456789",
+  "password": "password123"
+}
+
+Expected Response (201 Created):
+{
+  "success": true,
+  "data": {
+    "id": 1,
+    "name": "Nguyễn Văn A",
+    "email": "nguyenvana@example.com",
+    "phone": "0123456789",
+    "id_card": "123456789",
+    "created_at": "2024-01-01 10:00:00"
+  },
+  "message": "Guest created successfully"
+}
+
+3.2 READ GUESTS LIST (GET /api/v1/guests)
+-----------------------------------------
+Method: GET
+URL: {{base_url}}/api/v1/guests?page=1&per_page=10&search=Nguyen
+Headers:
+  Authorization: Bearer {{token}}
+
+Expected Response (200 OK):
+{
+  "success": true,
+  "data": [
+    {
+      "id": 1,
+      "name": "Nguyễn Văn A",
+      "email": "nguyenvana@example.com",
+      "phone": "0123456789"
+    }
+  ],
+  "pagination": {
+    "current_page": 1,
+    "per_page": 10,
+    "total": 1,
+    "last_page": 1
+  }
+}
+
+3.3 READ SINGLE GUEST (GET /api/v1/guests/:id)
+---------------------------------------------
+Method: GET
+URL: {{base_url}}/api/v1/guests/1
+Headers:
+  Authorization: Bearer {{token}}
+
+Expected Response (200 OK):
+{
+  "success": true,
+  "data": {
+    "id": 1,
+    "name": "Nguyễn Văn A",
+    "email": "nguyenvana@example.com",
+    "phone": "0123456789",
+    "id_card": "123456789"
+  },
+  "message": "Guest retrieved successfully"
+}
+
+3.4 UPDATE GUEST (PUT /api/v1/guests/:id)
+-----------------------------------------
+Method: PUT
+URL: {{base_url}}/api/v1/guests/1
+Headers:
+  Content-Type: application/json
+  Authorization: Bearer {{token}}
+
+Body (raw JSON):
+{
+  "name": "Nguyễn Văn B",
+  "phone": "0987654321"
+}
+
+Expected Response (200 OK):
+{
+  "success": true,
+  "data": {
+    "id": 1,
+    "name": "Nguyễn Văn B",
+    "email": "nguyenvana@example.com",
+    "phone": "0987654321",
+    "id_card": "123456789"
+  },
+  "message": "Guest updated successfully"
+}
+
+3.5 DELETE GUEST (DELETE /api/v1/guests/:id)
+-------------------------------------------
+Method: DELETE
+URL: {{base_url}}/api/v1/guests/1
+Headers:
+  Authorization: Bearer {{token}}
+
+Expected Response (200 OK):
+{
+  "success": true,
+  "data": null,
+  "message": "Guest deleted successfully"
+}
+
+================================================================================
+4. LƯU Ý QUAN TRỌNG
+================================================================================
+
+1. VALIDATION RULES:
+   - name: bắt buộc
+   - email: bắt buộc, đúng định dạng email, unique
+   - phone: bắt buộc, unique
+   - id_card: bắt buộc
+   - password: bắt buộc, tối thiểu 6 ký tự (chỉ cho CREATE)
+
+2. ERROR CODES:
+   - 200: Thành công
+   - 201: Tạo thành công
+   - 400: Dữ liệu đầu vào không hợp lệ
+   - 404: Không tìm thấy
+   - 409: Dữ liệu đã tồn tại (email/phone trùng)
+   - 500: Lỗi server
+
+3. PAGINATION PARAMETERS:
+   - page: số trang (mặc định 1)
+   - per_page: số item/trang (mặc định 15)
+   - search: từ khóa tìm kiếm
+
+4. AUTHENTICATION:
+   - Một số endpoints có thể yêu cầu Bearer token
+   - Kiểm tra file AuthController để hiểu cách authentication hoạt động
+
+5. DATA TRANSFORMATION:
+   - GuestResource được sử dụng để format dữ liệu trả về
+   - Có thể ẩn/hiện các trường nhạy cảm như password
+
+================================================================================
+KẾT THÚC
+================================================================================
